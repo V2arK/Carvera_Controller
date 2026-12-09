@@ -1597,16 +1597,35 @@
                     root.dismiss()
             Button:
                 text: tr._('Unlock and Stay in Position')
+                text_size: self.width, None
+                halign: 'center'
                 on_release:
                     root.dismiss()
                     if root.unlock_stay:\
                     root.unlock_stay()
             Button:
                 text: tr._('Unlock and Move to Safe Z')
+                text_size: self.width, None
+                halign: 'center'
+                # A hidden button keeps the width of its last layout pass unless zeroed here.
+                size_hint_x: 1 if root.unlock_safe_z else None
+                width: self.width if root.unlock_safe_z else 0
+                opacity: 1 if root.unlock_safe_z else 0
+                disabled: not root.unlock_safe_z
                 on_release:
                     root.dismiss()
                     if root.unlock_safe_z:\
                     root.unlock_safe_z()
+            Button:
+                text: tr._('Reset')
+                size_hint_x: 1 if root.reset_machine else None
+                width: self.width if root.reset_machine else 0
+                opacity: 1 if root.reset_machine else 0
+                disabled: not root.reset_machine
+                on_release:
+                    root.dismiss()
+                    if root.reset_machine:\
+                    root.reset_machine()
             BoxLayout:
                 size_hint_x: 0.25
                 HelpButton:

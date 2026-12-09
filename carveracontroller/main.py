@@ -363,6 +363,10 @@ from .ui.popups.set_position import (
 )
 
 HALT_REASON_ESTOP = 13
+# Motor driver alarms. Firmware accepts $X for them and re-checks the alarm pin every tick
+# while unhalted, so a fault that persists halts the machine again at once. Homed flags
+# survive the alarm, so the position may be wrong: no move to safe Z is offered.
+MOTOR_ERROR_HALT_REASONS = frozenset({22, 23, 24})
 
 
 def load_halt_translations(tr: translation.Lang):
@@ -707,6 +711,8 @@ class ConfirmPopup(ModalView):
 
 class UnlockPopup(ModalView):
     showing = False
+    unlock_safe_z = ObjectProperty(None, allownone=True)
+    reset_machine = ObjectProperty(None, allownone=True)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -4518,8 +4524,9 @@ class Makera(RelativeLayout):
 
         alarm_msg = CNC.vars.get("alarm_message", "")
 
-        # Use UnlockPopup for halt_reason < 20 (machine doesn't require reset, only unlock)
-        if CNC.vars["halt_reason"] < 20:
+        # UnlockPopup for halt_reason < 20 (only unlock needed) and for motor driver alarms
+        is_motor_error = CNC.vars["halt_reason"] in MOTOR_ERROR_HALT_REASONS
+        if CNC.vars["halt_reason"] < 20 or is_motor_error:
             if self.unlock_popup.showing:
                 return
 
@@ -4530,18 +4537,24 @@ class Makera(RelativeLayout):
             else:
                 self.unlock_popup.lb_title.text = tr._("Machine Is Halted!")
 
-            if alarm_msg:
+            if is_motor_error:
+                self.unlock_popup.lb_content.text = tr._(
+                    "The motor driver reported an alarm. The machine may have lost its position: "
+                    "unlock, check the axis, then home before running a job."
+                )
+            elif alarm_msg:
                 self.unlock_popup.lb_content.text = alarm_msg
             else:
                 self.unlock_popup.lb_content.text = tr._("Choose unlock option:")
 
             self.unlock_popup.unlock_stay = partial(self.unlockMachine)
-            self.unlock_popup.unlock_safe_z = partial(self.unlockMachineAndMoveToSafeZ)
+            self.unlock_popup.unlock_safe_z = None if is_motor_error else partial(self.unlockMachineAndMoveToSafeZ)
+            self.unlock_popup.reset_machine = partial(self.resetMachine) if is_motor_error else None
             self.unlock_popup.open(self)
             self._request_halt_estop_note()
             return
 
-        # Use ConfirmPopup for halt_reason >= 20 (machine requires reset)
+        # Use ConfirmPopup for the other halts >= 20 (machine requires reset)
         if self.confirm_popup.showing:
             return
 
