@@ -56,6 +56,7 @@ if is_ios() and os.environ.get("CARVERA_UI_IDIOM") == "phone":
         print(f"iOS density setup skipped: {e}")
 
 import datetime
+import errno
 import logging
 import sys
 import threading
@@ -399,6 +400,18 @@ def load_halt_translations(tr: translation.Lang):
         41: tr._("Spindle Alarm, power off/on needed"),
     }
     return HALT_REASON
+
+
+def usb_open_error_message(device, error):
+    """User-facing reason a serial port could not be opened."""
+    # EBUSY: another process holds the port exclusively (TIOCEXCL), e.g. a serial gateway.
+    if getattr(error, "errno", None) == errno.EBUSY:
+        return (
+            tr._("%s is in use by another program (for example a serial gateway or another controller).") % device
+            + "\n"
+            + tr._("Close that program, or connect over the network instead.")
+        )
+    return tr._("Could not open %s:") % device + "\n" + str(error)
 
 
 def app_base_path():
@@ -4105,7 +4118,7 @@ class Makera(RelativeLayout):
         if method == "usb":
             path = self._resolve_usb_reconnect_path()
             if path:
-                self.openUSB(path)
+                self.openUSB(path, quiet=quiet)
                 return True
             if not quiet:
                 Clock.schedule_once(
@@ -8010,7 +8023,8 @@ class Makera(RelativeLayout):
             Clock.schedule_once(lambda dt: setattr(self.manual_rv, "scroll_y", 0), 0)
 
     # -----------------------------------------------------------------------
-    def openUSB(self, device):
+    def openUSB(self, device, quiet=False):
+        """Open ``device`` off the UI thread; unless ``quiet``, a failure is shown in a popup."""
         # Serial open + DTR reset sleeps (~1s) + protocol probe must not run on the UI thread.
         if demo_is_active():
             return
@@ -8030,9 +8044,9 @@ class Makera(RelativeLayout):
             partial(self.progressStart, tr._("Connecting via USB...\n%s") % label, None),
             0,
         )
-        threading.Thread(target=self._open_usb_worker, args=(device,), daemon=True).start()
+        threading.Thread(target=self._open_usb_worker, args=(device, quiet), daemon=True).start()
 
-    def _open_usb_worker(self, device):
+    def _open_usb_worker(self, device, quiet=False):
         success = False
         error_message = None
         try:
@@ -8040,8 +8054,13 @@ class Makera(RelativeLayout):
             self.controller.connection_type = CONN_USB
         except Exception as exc:
             logger.exception("USB connection failed for %s", device)
-            error_message = str(exc)
+            error_message = usb_open_error_message(device, exc)
             success = False
+        if not success and error_message is None:
+            error_message = tr._("Could not connect to %s.") % device
+        # Startup auto-connect and countdown retries must not stack error popups.
+        if quiet:
+            error_message = None
         Clock.schedule_once(lambda dt, ok=success, err=error_message: self._finish_usb_open(ok, err), 0)
 
     def _finish_usb_open(self, success, error_message=None):
