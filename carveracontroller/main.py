@@ -334,6 +334,7 @@ from .Controller import (
     STATECOLOR,
     STATECOLORDEF,
     Controller,
+    is_gateway_notice,
 )
 from .GcodeViewer import (
     COLOR_SCHEME_BY_SPEED,
@@ -368,6 +369,9 @@ HALT_REASON_ESTOP = 13
 # while unhalted, so a fault that persists halts the machine again at once. Homed flags
 # survive the alarm, so the position may be wrong: no move to safe Z is offered.
 MOTOR_ERROR_HALT_REASONS = frozenset({22, 23, 24})
+GATEWAY_NOTICE_SECONDS = 4  # s
+# Window padding, TopBar height and spacing in makera.kv: the banner starts below the status bar.
+GATEWAY_NOTICE_TOP_DP = 5 + 50 + 5
 
 
 def load_halt_translations(tr: translation.Lang):
@@ -735,6 +739,52 @@ class UnlockPopup(ModalView):
 
     def on_dismiss(self):
         self.showing = False
+
+
+class GatewayNoticeBanner(Label):
+    """A gateway notice drawn over the screen and its popups for a few seconds.
+
+    A Label on the Window, not a ModalView, so touches pass through to the controls below.
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(size_hint=(None, None), halign="center", valign="middle", max_lines=2, **kwargs)
+        self._hide_event = None
+        with self.canvas.before:
+            Color(0.25, 0.25, 0.25, 1)
+            self._background = Rectangle()
+        self.bind(pos=self._update_background, size=self._update_background, texture_size=self._place)
+
+    def show(self, text, *_args):
+        self.text = text
+        self._place()
+        # Re-adding puts the banner above any ModalView opened since it was added.
+        if self.parent is None:
+            Window.bind(on_resize=self._place)
+        else:
+            self.parent.remove_widget(self)
+        Window.add_widget(self)
+        if self._hide_event is not None:
+            self._hide_event.cancel()
+        self._hide_event = Clock.schedule_once(self.hide, GATEWAY_NOTICE_SECONDS)
+
+    def hide(self, *_args):
+        Window.unbind(on_resize=self._place)
+        if self.parent is not None:
+            self.parent.remove_widget(self)
+
+    def _place(self, *_args):
+        top_inset = getattr(App.get_running_app(), "safe_area_padding", (0, 0, 0, 0))[1]
+        self.width = min(Window.width - dp(20), dp(640))
+        self.text_size = (self.width - dp(20), None)
+        self.texture_update()
+        self.height = self.texture_size[1] + dp(12)
+        self.center_x = Window.width / 2
+        self.top = Window.height - top_inset - dp(GATEWAY_NOTICE_TOP_DP)
+
+    def _update_background(self, *_args):
+        self._background.pos = self.pos
+        self._background.size = self.size
 
 
 class SelectAndCalibrateProbePopup(ModalView):
@@ -2844,6 +2894,7 @@ class Makera(RelativeLayout):
 
         self.confirm_popup = ConfirmPopup()
         self.unlock_popup = UnlockPopup()
+        self.gateway_notice = GatewayNoticeBanner()
         self.message_popup = MessagePopup()
         self.select_probe_popup = SelectAndCalibrateProbePopup()
         self.reconnection_popup = ReconnectionPopup()
@@ -4294,6 +4345,8 @@ class Makera(RelativeLayout):
                     line = line.rstrip("\n")
                     line = line.rstrip("\r")
                     dispatch_serial_line(msg, line)
+                    if is_gateway_notice(line):
+                        Clock.schedule_once(partial(self.gateway_notice.show, line), 0)
 
                     remote_time = re.search("time = [0-9]+", line)
                     if remote_time != None:

@@ -55,6 +55,12 @@ TLOPAT = re.compile(r"^\[(...):([+\-]?\d*\.\d*)\]$")
 DOLLARPAT = re.compile(r"^\[G\d* .*\]$")
 SPLITPAT = re.compile(r"[:,]")
 VARPAT = re.compile(r"^\$(\d+)=(\d*\.?\d*) *\(?.*")
+# Busy and gateway texts, from the firmware or a carvera-gateway relay: none of them reports a machine alarm.
+GATEWAY_NOTICE_PREFIXES = ("error: Machine is busy", "gateway:", "error: not allowed through the gateway")
+
+
+def is_gateway_notice(line):
+    return line.startswith(GATEWAY_NOTICE_PREFIXES)
 
 
 WIKI = "https://github.com/vlachoudis/bCNC/wiki"
@@ -2234,7 +2240,7 @@ class Controller:
                     self._clear_continuous_jog_state()
             elif "error" in line.lower() or "alarm" in line.lower():
                 self.log.put((self.MSG_ERROR, line))
-                if line.upper().startswith("ERROR:"):
+                if line.upper().startswith("ERROR:") and not is_gateway_notice(line):
                     msg = line[len("ERROR:") :].strip()
                     if msg:
                         CNC.vars["alarm_message"] = msg
