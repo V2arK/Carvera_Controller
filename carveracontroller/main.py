@@ -717,7 +717,8 @@ class ConfirmPopup(ModalView):
             self.content_scroll.scroll_y = 1
 
     def on_open(self):
-        self.showing = True
+        # on_open fires when the fade-in ends, which can be after a dismiss during it.
+        self.showing = self._is_open
         if self.content_scroll is not None:
             self.content_scroll.scroll_y = 1
 
@@ -734,8 +735,14 @@ class UnlockPopup(ModalView):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
+    def dismiss(self, *largs, **kwargs):
+        # Instant dismiss: a fade-out keeps _is_open set, so a fade-in still running would end in on_open.
+        kwargs.setdefault("animation", False)
+        return super().dismiss(*largs, **kwargs)
+
     def on_open(self):
-        self.showing = True
+        # on_open fires when the fade-in ends, which can be after a dismiss during it.
+        self.showing = self._is_open
 
     def on_dismiss(self):
         self.showing = False
